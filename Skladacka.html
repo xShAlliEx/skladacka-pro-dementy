@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Mam malý péro</title>
+<style>
+  body { font-family: sans-serif; display: flex; gap: 30px; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(6, 50px);
+    grid-template-rows: repeat(4, 50px);
+    gap: 2px;
+  }
+  .cell {
+    width: 50px;
+    height: 50px;
+    background: #eee;
+    border: 1px solid #aaa;
+  }
+  .filled { background: #444; }
+
+  .shape-btn {
+    width: 200px;
+    padding: 8px;
+    margin: 5px 0;
+    border: none;
+    color: white;
+    font-weight: bold;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+
+<div>
+  <h3>Board (4x6)</h3>
+  <div id="board"></div>
+</div>
+
+<div>
+  <h3>Place Shape</h3>
+  <div id="buttons"></div>
+  <button onclick="clearBoard()">Clear Board</button>
+  <pre id="output"></pre>
+</div>
+
+<script>
+const WIDTH = 6;
+const HEIGHT = 4;
+const SKIP_AFTER_PERCENT = 75;   // <-- tweak this
+const SKIP_TOLERANCE = 100;       // <-- tweak this
+
+let board = [];
+
+const shapes = [
+  { name: "Orange Single", color: "#f39c12",
+    cells: [[0,0]] },
+
+  { name: "Blue Line (3)", color: "#1f6feb",
+    cells: [[0,0],[0,1],[0,2]] },
+
+  { name: "Green L", color: "#2ecc40",
+    cells: [[0,0],[0,1],[1,1]] },
+
+  { name: "Yellow L", color: "#f1c40f",
+    cells: [[0,0],[1,0],[1,1]] },
+
+  { name: "Red Z", color: "#e74c3c",
+    cells: [[0,0],[1,0],[1,1],[2,1]] },
+
+  { name: "Cyan Square", color: "#17cfcf",
+    cells: [[0,0],[1,0],[0,1],[1,1]] }
+];
+
+function initBoard() {
+  board = [];
+  for (let y = 0; y < HEIGHT; y++) {
+    board.push(new Array(WIDTH).fill(0));
+  }
+}
+
+function getCoveragePercent(b) {
+  let filled = 0;
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      if (b[y][x] !== 0) filled++;
+    }
+  }
+  return (filled / (WIDTH * HEIGHT)) * 100;
+}
+
+
+function drawBoard() {
+  const boardDiv = document.getElementById("board");
+  boardDiv.innerHTML = "";
+
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      if (board[y][x] !== 0) cell.classList.add("filled");
+      boardDiv.appendChild(cell);
+    }
+  }
+}
+
+function canPlace(b, shape, px, py) {
+  for (const [dx, dy] of shape.cells) {
+    const x = px + dx;
+    const y = py + dy;
+    if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return false;
+    if (b[y][x] !== 0) return false;
+  }
+  return true;
+}
+
+function placeShape(b, shape, px, py) {
+  const newBoard = b.map(r => r.slice());
+  for (const [dx, dy] of shape.cells) {
+    newBoard[py + dy][px + dx] = 1;
+  }
+  return newBoard;
+}
+
+function getEmptyRegions(b) {
+  const visited = Array.from({length: HEIGHT}, () => Array(WIDTH).fill(false));
+  const regions = [];
+
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      if (b[y][x] === 0 && !visited[y][x]) {
+        const stack = [[x,y]];
+        const region = [];
+        visited[y][x] = true;
+
+        while (stack.length) {
+          const [cx, cy] = stack.pop();
+          region.push([cx, cy]);
+
+          [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx,dy]) => {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (
+              nx >= 0 && ny >= 0 &&
+              nx < WIDTH && ny < HEIGHT &&
+              b[ny][nx] === 0 &&
+              !visited[ny][nx]
+            ) {
+              visited[ny][nx] = true;
+              stack.push([nx, ny]);
+            }
+          });
+        }
+
+        regions.push(region);
+      }
+    }
+  }
+  return regions;
+}
+
+function countAllPlacements(b) {
+  let total = 0;
+  for (const shape of shapes) {
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        if (canPlace(b, shape, x, y)) total++;
+      }
+    }
+  }
+  return total;
+}
+
+function scoreBoard(b) {
+  let score = 0;
+
+  const regions = getEmptyRegions(b);
+  score -= regions.length * 20;
+
+  for (const region of regions) {
+    if (region.length === 1) score -= 200;
+    if (region.length === 2) score -= 120;
+  }
+
+  const mobility = countAllPlacements(b);
+  score += mobility * 25;
+
+  if (mobility === 0) score -= 10000;
+
+  return score;
+}
+
+function evaluateShape(shape) {
+  const currentScore = scoreBoard(board);
+  const coverage = getCoveragePercent(board);
+
+  let bestScore = -Infinity;
+  let bestMove = null;
+
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      if (canPlace(board, shape, x, y)) {
+        const newBoard = placeShape(board, shape, x, y);
+        const score = scoreBoard(newBoard);
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestMove = { x, y };
+        }
+      }
+    }
+  }
+
+  if (!bestMove) {
+    document.getElementById("output").textContent =
+      "No valid placement. Skipping.";
+    return;
+  }
+
+  const allowSkip = coverage >= SKIP_AFTER_PERCENT;
+
+  if (allowSkip && bestScore < currentScore - SKIP_TOLERANCE) {
+    document.getElementById("output").textContent =
+      `Skipped ${shape.name}\n` +
+      `Coverage: ${coverage.toFixed(1)}%\n` +
+      `Current score: ${currentScore}\n` +
+      `Best possible: ${bestScore}`;
+    return;
+  }
+
+  board = placeShape(board, shape, bestMove.x, bestMove.y);
+  drawBoard();
+
+  document.getElementById("output").textContent =
+    `Placed ${shape.name} at (${bestMove.x}, ${bestMove.y})\n` +
+    `Coverage: ${coverage.toFixed(1)}%\n` +
+    `Score: ${bestScore}`;
+}
+
+
+
+function createButtons() {
+  const container = document.getElementById("buttons");
+  shapes.forEach(shape => {
+    const btn = document.createElement("button");
+    btn.className = "shape-btn";
+    btn.style.background = shape.color;
+    btn.textContent = shape.name;
+    btn.onclick = () => evaluateShape(shape);
+    container.appendChild(btn);
+  });
+}
+
+function clearBoard() {
+  initBoard();
+  drawBoard();
+  document.getElementById("output").textContent = "";
+}
+
+initBoard();
+drawBoard();
+createButtons();
+</script>
+
+</body>
+</html>
